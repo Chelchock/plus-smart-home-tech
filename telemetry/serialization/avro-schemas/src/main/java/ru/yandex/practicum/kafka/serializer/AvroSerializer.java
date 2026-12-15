@@ -1,4 +1,4 @@
-package ru.yandex.practicum.collector;
+package ru.yandex.practicum.kafka.serializer;
 
 import org.apache.avro.io.EncoderFactory;
 import org.apache.avro.specific.SpecificDatumWriter;
@@ -15,9 +15,8 @@ public class AvroSerializer implements Serializer<SpecificRecord> {
         if (event == null) {
             return null;
         }
-        var output = new ByteArrayOutputStream();
-        var encoder = EncoderFactory.get().directBinaryEncoder(output, null);
-        try {
+        try (var output = new ByteArrayOutputStream()) {
+            var encoder = EncoderFactory.get().directBinaryEncoder(output, null);
             new SpecificDatumWriter<SpecificRecord>(event.getSchema()).write(event, encoder);
             encoder.flush();
             return output.toByteArray();
