@@ -35,6 +35,6 @@ class SensorListener {
             Thread.currentThread().interrupt();
             throw e;
         }
-        aggregator.confirm(snapshot, event.getId());
+        aggregator.confirm(snapshot);
     }
 }

@@ -18,21 +18,31 @@ class SnapshotAggregatorTest {
     @Test
     void skipsDuplicatesAndOutOfOrderReadings() {
         var first = aggregator.prepare(event(1, false)).orElseThrow();
-        aggregator.confirm(first, "light");
+        aggregator.confirm(first);
         assertThat(aggregator.prepare(event(1, false))).isEmpty();
         assertThat(aggregator.prepare(event(3, false))).isEmpty();
-        assertThat(aggregator.prepare(event(2, true))).isEmpty();
+        assertThat(aggregator.prepare(event(0, true))).isEmpty();
+        assertThat(aggregator.prepare(event(2, true))).isPresent();
         assertThat(aggregator.prepare(event(4, true))).isPresent();
         assertThat(first.getSensorsState().get("light").getData()).isEqualTo(new SwitchSensorAvro(false));
     }
 
     @Test
+    void acceptsChangedReadingInSameMillisecond() {
+        aggregator.confirm(aggregator.prepare(event(1, false)).orElseThrow());
+        var changed = aggregator.prepare(event(1, true)).orElseThrow();
+        assertThat(changed.getSensorsState().get("light").getData()).isEqualTo(new SwitchSensorAvro(true));
+        aggregator.confirm(changed);
+        assertThat(aggregator.prepare(event(1, true))).isEmpty();
+    }
+
+    @Test
     void retriesAnUnconfirmedChange() {
-        aggregator.confirm(aggregator.prepare(event(1, false)).orElseThrow(), "light");
+        aggregator.confirm(aggregator.prepare(event(1, false)).orElseThrow());
         var change = event(2, true);
         var pending = aggregator.prepare(change).orElseThrow();
         assertThat(aggregator.prepare(change)).contains(pending);
-        aggregator.confirm(pending, "light");
+        aggregator.confirm(pending);
         assertThat(aggregator.prepare(change)).isEmpty();
     }
 }
