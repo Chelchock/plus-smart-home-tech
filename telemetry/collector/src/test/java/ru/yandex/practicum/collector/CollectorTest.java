@@ -1,5 +1,11 @@
 package ru.yandex.practicum.collector;
 
+import com.google.protobuf.Timestamp;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import net.devh.boot.grpc.server.config.GrpcServerProperties;
 import org.apache.avro.io.DecoderFactory;
 import org.apache.avro.specific.SpecificDatumReader;
 import org.apache.avro.specific.SpecificRecord;
@@ -7,15 +13,13 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.client.TestRestTemplate;
-import org.springframework.http.*;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
+import ru.yandex.practicum.grpc.telemetry.collector.CollectorControllerGrpc;
+import ru.yandex.practicum.grpc.telemetry.event.*;
 import ru.yandex.practicum.kafka.telemetry.event.*;
 
 import java.time.Instant;
@@ -23,21 +27,24 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "logging.level.root=WARN")
+@SpringBootTest(properties = {"grpc.server.port=0", "logging.level.root=WARN"})
 @EmbeddedKafka(partitions = 1, kraft = true, topics = {"telemetry.sensors.v1", "telemetry.hubs.v1"},
         bootstrapServersProperty = "spring.kafka.bootstrap-servers")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class CollectorTest {
     private static final Instant TIME = Instant.parse("2026-01-02T03:04:05.123Z");
     @Autowired
-    private TestRestTemplate http;
+    private GrpcServerProperties server;
+    private ManagedChannel channel;
+    private CollectorControllerGrpc.CollectorControllerBlockingStub client;
     @Autowired
     private EmbeddedKafkaBroker broker;
     private KafkaConsumer<String, byte[]> consumer;
 
     @BeforeAll
     void connect() {
+        channel = ManagedChannelBuilder.forAddress("localhost", server.getPort()).usePlaintext().build();
+        client = CollectorControllerGrpc.newBlockingStub(channel);
         consumer = new KafkaConsumer<>(KafkaTestUtils.consumerProps("collector-test", "false", broker),
                 new StringDeserializer(), new ByteArrayDeserializer());
         broker.consumeFromAllEmbeddedTopics(consumer);
@@ -45,22 +52,18 @@ class CollectorTest {
 
     @AfterAll
     void close() {
+        if (channel != null) {
+            channel.shutdownNow();
+        }
         if (consumer != null) {
             consumer.close();
         }
     }
 
-    private HttpStatusCode post(String path, String json) {
-        var headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        return http.postForEntity("/events/" + path, new HttpEntity<>(json, headers), String.class).getStatusCode();
-    }
+    private static final Timestamp STAMP = Timestamp.newBuilder().setSeconds(TIME.getEpochSecond())
+            .setNanos(TIME.getNano()).build();
 
-    private <T extends SpecificRecord> T collect(String path, String fields, Class<T> type) throws Exception {
-        String body = """
-                {"hubId":"h1","timestamp":"%s",%s}
-                """.formatted(TIME, fields);
-        assertThat(post(path, body)).isEqualTo(HttpStatus.OK);
+    private <T extends SpecificRecord> T read(String path, Class<T> type) throws Exception {
         var record = KafkaTestUtils.getSingleRecord(consumer, "telemetry." + path + ".v1");
         assertThat(record.key()).isEqualTo("h1");
         assertThat(record.timestamp()).isEqualTo(TIME.toEpochMilli());
@@ -68,49 +71,63 @@ class CollectorTest {
         return new SpecificDatumReader<>(type).read(null, decoder);
     }
 
-    @Test
-    void sensorReadings() throws Exception {
-        sensor("CLIMATE", "\"temperatureC\":21,\"humidity\":40,\"co2Level\":500", new ClimateSensorAvro(21, 40, 500));
-        sensor("LIGHT", "\"linkQuality\":70,\"luminosity\":45", new LightSensorAvro(70, 45));
-        sensor("MOTION", "\"linkQuality\":80,\"motion\":true,\"voltage\":3", new MotionSensorAvro(80, true, 3));
-        sensor("SWITCH", "\"state\":false", new SwitchSensorAvro(false));
-        sensor("TEMPERATURE", "\"temperatureC\":0,\"temperatureF\":32", new TemperatureSensorAvro(0, 32));
+    private void sensor(SensorEventProto.Builder event, SpecificRecord payload) throws Exception {
+        client.collectSensorEvent(event.setId("s1").setHubId("h1").setTimestamp(STAMP).build());
+        assertThat(read("sensors", SensorEventAvro.class)).isEqualTo(new SensorEventAvro("s1", "h1", TIME, payload));
     }
 
-    private void sensor(String type, String values, SpecificRecord payload) throws Exception {
-        var event = collect("sensors", "\"id\":\"s1\",\"type\":\"" + type + "_SENSOR_EVENT\"," + values, SensorEventAvro.class);
-        assertThat(event).isEqualTo(new SensorEventAvro("s1", "h1", TIME, payload));
+    private void hub(HubEventProto.Builder event, SpecificRecord payload) throws Exception {
+        client.collectHubEvent(event.setHubId("h1").setTimestamp(STAMP).build());
+        assertThat(read("hubs", HubEventAvro.class)).isEqualTo(new HubEventAvro("h1", TIME, payload));
+    }
+
+    @Test
+    void sensorReadings() throws Exception {
+        sensor(SensorEventProto.newBuilder().setClimateSensor(ClimateSensorProto.newBuilder()
+                .setTemperatureC(21).setHumidity(40).setCo2Level(500)), new ClimateSensorAvro(21, 40, 500));
+        sensor(SensorEventProto.newBuilder().setLightSensor(LightSensorProto.newBuilder()
+                .setLinkQuality(70).setLuminosity(45)), new LightSensorAvro(70, 45));
+        sensor(SensorEventProto.newBuilder().setMotionSensor(MotionSensorProto.newBuilder()
+                .setLinkQuality(80).setMotion(true).setVoltage(3)), new MotionSensorAvro(80, true, 3));
+        sensor(SensorEventProto.newBuilder().setSwitchSensor(SwitchSensorProto.newBuilder().setState(false)),
+                new SwitchSensorAvro(false));
+        sensor(SensorEventProto.newBuilder().setTemperatureSensor(TemperatureSensorProto.newBuilder()
+                .setTemperatureF(32)), new TemperatureSensorAvro(0, 32));
     }
 
     @Test
     void hubChanges() throws Exception {
-        hub("\"type\":\"DEVICE_ADDED\",\"id\":\"s1\",\"deviceType\":\"LIGHT_SENSOR\"",
-                new DeviceAddedEventAvro("s1", DeviceTypeAvro.LIGHT_SENSOR));
-        hub("\"type\":\"DEVICE_REMOVED\",\"id\":\"s1\"", new DeviceRemovedEventAvro("s1"));
-        hub("""
-                "type":"SCENARIO_ADDED","name":"night",
-                "conditions":[{"sensorId":"s1","type":"MOTION","operation":"EQUALS","value":true},
-                              {"sensorId":"s2","type":"LUMINOSITY","operation":"LOWER_THAN","value":10}],
-                "actions":[{"sensorId":"lamp","type":"ACTIVATE"}]
-                """, new ScenarioAddedEventAvro("night", List.of(
-                new ScenarioConditionAvro("s1", ConditionTypeAvro.MOTION, ConditionOperationAvro.EQUALS, true),
-                new ScenarioConditionAvro("s2", ConditionTypeAvro.LUMINOSITY, ConditionOperationAvro.LOWER_THAN, 10)),
-                List.of(new DeviceActionAvro("lamp", ActionTypeAvro.ACTIVATE, null))));
-        hub("\"type\":\"SCENARIO_REMOVED\",\"name\":\"night\"", new ScenarioRemovedEventAvro("night"));
+        hub(HubEventProto.newBuilder().setDeviceAdded(DeviceAddedEventProto.newBuilder().setId("s1")
+                .setType(DeviceTypeProto.LIGHT_SENSOR)), new DeviceAddedEventAvro("s1", DeviceTypeAvro.LIGHT_SENSOR));
+        hub(HubEventProto.newBuilder().setDeviceRemoved(DeviceRemovedEventProto.newBuilder().setId("s1")),
+                new DeviceRemovedEventAvro("s1"));
+        hub(HubEventProto.newBuilder().setScenarioAdded(ScenarioAddedEventProto.newBuilder().setName("night")
+                .addCondition(ScenarioConditionProto.newBuilder().setSensorId("s1").setBoolValue(false))
+                .addCondition(ScenarioConditionProto.newBuilder().setSensorId("s2").setType(ConditionTypeProto.LUMINOSITY)
+                        .setOperation(ConditionOperationProto.LOWER_THAN).setIntValue(10))
+                .addAction(DeviceActionProto.newBuilder().setSensorId("lamp"))
+                .addAction(DeviceActionProto.newBuilder().setSensorId("fan").setType(ActionTypeProto.SET_VALUE).setValue(0))),
+                new ScenarioAddedEventAvro("night", List.of(
+                        new ScenarioConditionAvro("s1", ConditionTypeAvro.MOTION, ConditionOperationAvro.EQUALS, false),
+                        new ScenarioConditionAvro("s2", ConditionTypeAvro.LUMINOSITY, ConditionOperationAvro.LOWER_THAN, 10)),
+                        List.of(new DeviceActionAvro("lamp", ActionTypeAvro.ACTIVATE, null),
+                                new DeviceActionAvro("fan", ActionTypeAvro.SET_VALUE, 0))));
+        hub(HubEventProto.newBuilder().setScenarioRemoved(ScenarioRemovedEventProto.newBuilder().setName("night")),
+                new ScenarioRemovedEventAvro("night"));
     }
 
-    private void hub(String fields, SpecificRecord payload) throws Exception {
-        assertThat(collect("hubs", fields, HubEventAvro.class)).isEqualTo(new HubEventAvro("h1", TIME, payload));
+    @Test
+    void rejectsMissingPayload() {
+        var error = Assertions.assertThrows(StatusRuntimeException.class, () ->
+                client.collectSensorEvent(SensorEventProto.newBuilder().setHubId("h1").setId("s1").build()));
+        assertThat(error.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
     }
 
-    @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {
-            "sensors|{\"type\":\"SWITCH_SENSOR_EVENT\",\"id\":\"s\",\"hubId\":\"h\"}",
-            "sensors|{\"type\":\"UNKNOWN\"}",
-            "hubs|{\"type\":\"DEVICE_REMOVED\",\"id\":\"s\",\"hubId\":\" \"}",
-            "hubs|{\"type\":\"SCENARIO_ADDED\",\"name\":\"a\",\"hubId\":\"h\",\"conditions\":[{}],\"actions\":[]}"
-    })
-    void invalidEvents(String path, String body) {
-        assertThat(post(path, body)).isEqualTo(HttpStatus.BAD_REQUEST);
+    @Test
+    void rejectsBlankHub() {
+        var error = Assertions.assertThrows(StatusRuntimeException.class, () ->
+                client.collectHubEvent(HubEventProto.newBuilder().setHubId(" ")
+                        .setDeviceRemoved(DeviceRemovedEventProto.newBuilder().setId("s1")).build()));
+        assertThat(error.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
     }
 }
