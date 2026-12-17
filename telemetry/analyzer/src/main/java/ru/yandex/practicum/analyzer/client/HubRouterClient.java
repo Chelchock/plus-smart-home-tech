@@ -1,5 +1,6 @@
-package ru.yandex.practicum.analyzer;
+package ru.yandex.practicum.analyzer.client;
 
+import ru.yandex.practicum.analyzer.model.Action;
 import com.google.protobuf.Timestamp;
 import net.devh.boot.grpc.client.inject.GrpcClient;
 import org.springframework.stereotype.Component;
@@ -12,16 +13,16 @@ import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 
 @Component
-class HubRouterClient {
+public class HubRouterClient {
     @GrpcClient("hub-router")
     private HubRouterControllerBlockingStub client;
 
-    void execute(String hub, String scenario, Action action) {
+    public void execute(String hub, String scenario, Action action) {
         var command = DeviceActionProto.newBuilder()
-                .setSensorId(action.sensorId)
-                .setType(ActionTypeProto.valueOf(action.type.name()));
-        if (action.value != null) {
-            command.setValue(action.value);
+                .setSensorId(action.getSensorId())
+                .setType(ActionTypeProto.valueOf(action.getType().name()));
+        if (action.getValue() != null) {
+            command.setValue(action.getValue());
         }
         var now = Instant.now();
         var request = DeviceActionRequest.newBuilder()

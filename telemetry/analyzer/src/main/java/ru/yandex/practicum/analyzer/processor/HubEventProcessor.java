@@ -1,5 +1,8 @@
-package ru.yandex.practicum.analyzer;
+package ru.yandex.practicum.analyzer.processor;
 
+import ru.yandex.practicum.analyzer.model.*;
+import ru.yandex.practicum.analyzer.repository.ScenarioRepository;
+import ru.yandex.practicum.analyzer.repository.SensorRepository;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -8,7 +11,7 @@ import ru.yandex.practicum.kafka.telemetry.event.*;
 import java.util.HashSet;
 
 @Service
-class HubEventProcessor {
+public class HubEventProcessor {
     private final SensorRepository sensors;
     private final ScenarioRepository scenarios;
 
@@ -24,18 +27,17 @@ class HubEventProcessor {
         String hub = event.getHubId();
         switch (event.getPayload()) {
             case DeviceAddedEventAvro added -> {
-                if (!sensors.existsById(added.getId())) {
-                    var sensor = new Sensor();
-                    sensor.id = added.getId();
-                    sensor.hubId = hub;
-                    sensor.type = added.getType();
-                    sensors.save(sensor);
+                var existing = sensors.findById(added.getId());
+                if (existing.isEmpty()) {
+                    sensors.save(new Sensor(added.getId(), hub, added.getType()));
+                } else if (!hub.equals(existing.get().getHubId())) {
+                    throw new IllegalArgumentException("Device " + added.getId() + " belongs to another hub");
                 }
             }
             case DeviceRemovedEventAvro removed -> sensors.findById(removed.getId())
-                    .filter(sensor -> hub.equals(sensor.hubId))
+                    .filter(sensor -> hub.equals(sensor.getHubId()))
                     .ifPresent(sensor -> {
-                        scenarios.deleteAll(scenarios.referencing(hub, sensor.id));
+                        scenarios.deleteAll(scenarios.referencing(hub, sensor.getId()));
                         scenarios.flush();
                         sensors.delete(sensor);
                     });
@@ -54,32 +56,22 @@ class HubEventProcessor {
             throw new IllegalArgumentException("Unknown or foreign device in scenario " + event.getName());
         }
 
-        var scenario = scenarios.findByHubIdAndName(hub, event.getName()).orElseGet(Scenario::new);
-        scenario.hubId = hub;
-        scenario.name = event.getName();
-        scenario.conditions.clear();
-        scenario.actions.clear();
+        var scenario = scenarios.findByHubIdAndName(hub, event.getName())
+                .orElseGet(() -> new Scenario(hub, event.getName()));
+        scenario.getConditions().clear();
+        scenario.getActions().clear();
         for (var input : event.getConditions()) {
-            var condition = new Condition();
-            condition.scenario = scenario;
-            condition.sensorId = input.getSensorId();
-            condition.type = input.getType();
-            condition.operation = input.getOperation();
-            condition.value = switch (input.getValue()) {
+            Integer value = switch (input.getValue()) {
                 case null -> throw new IllegalArgumentException("Missing condition value");
                 case Boolean b -> b ? 1 : 0;
                 case Integer i -> i;
                 default -> throw new IllegalArgumentException("Condition requires a value");
             };
-            scenario.conditions.add(condition);
+            scenario.getConditions().add(new Condition(scenario, input.getSensorId(),
+                    input.getType(), input.getOperation(), value));
         }
         for (var input : event.getActions()) {
-            var action = new Action();
-            action.scenario = scenario;
-            action.sensorId = input.getSensorId();
-            action.type = input.getType();
-            action.value = input.getValue();
-            scenario.actions.add(action);
+            scenario.getActions().add(new Action(scenario, input.getSensorId(), input.getType(), input.getValue()));
         }
         scenarios.save(scenario);
     }

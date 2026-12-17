@@ -1,5 +1,9 @@
 package ru.yandex.practicum.analyzer;
 
+import ru.yandex.practicum.analyzer.processor.HubEventProcessor;
+import ru.yandex.practicum.analyzer.processor.SnapshotProcessor;
+import ru.yandex.practicum.analyzer.client.HubRouterClient;
+import ru.yandex.practicum.analyzer.repository.*;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -39,6 +43,7 @@ class AnalyzerTest {
 
     @Autowired HubEventProcessor hubs;
     @Autowired SnapshotProcessor snapshots;
+    @Autowired SensorRepository sensors;
     @Autowired ScenarioRepository scenarios;
     @Autowired ConditionRepository conditions;
     @Autowired ActionRepository actions;
@@ -53,6 +58,16 @@ class AnalyzerTest {
                 new ScenarioConditionAvro("motion", ConditionTypeAvro.MOTION, ConditionOperationAvro.EQUALS, true),
                 new ScenarioConditionAvro("light", ConditionTypeAvro.LUMINOSITY, ConditionOperationAvro.LOWER_THAN, 40)),
                 List.of(new DeviceActionAvro(target, ActionTypeAvro.ACTIVATE, null)));
+    }
+
+    @Test
+    void rejectsAnotherHubWithoutReassigningDevice() {
+        var device = new DeviceAddedEventAvro("shared", DeviceTypeAvro.LIGHT_SENSOR);
+        send(device);
+        send(device);
+        assertThatThrownBy(() -> hubs.process(new HubEventAvro("office", Instant.now(), device)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(sensors.findById("shared").orElseThrow().getHubId()).isEqualTo("home");
     }
 
     @Test
@@ -72,7 +87,7 @@ class AnalyzerTest {
         verifyNoInteractions(router);
         snapshots.process(new SensorsSnapshotAvro("home", now, Map.of("motion", motion,
                 "light", new SensorStateAvro(now, new LightSensorAvro(50, 20)))));
-        verify(router).execute(eq("home"), eq("night"), argThat(a -> a.sensorId.equals("lamp")));
+        verify(router).execute(eq("home"), eq("night"), argThat(a -> a.getSensorId().equals("lamp")));
         send(new ScenarioRemovedEventAvro("night"));
         assertThat(actions.count()).isZero();
         send(rule("lamp"));
