@@ -16,6 +16,10 @@ public class Sensor {
     @Enumerated(EnumType.STRING)
     private DeviceTypeAvro type;
 
+    // Required by JPA when loading persisted entities.
+    protected Sensor() {
+    }
+
     public Sensor(String id, String hubId, DeviceTypeAvro type) {
         this.id = id;
         this.hubId = hubId;

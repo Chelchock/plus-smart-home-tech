@@ -34,6 +34,10 @@ public class Action {
     private ActionTypeAvro type;
     private Integer value;
 
+    // Required by JPA when loading persisted entities.
+    protected Action() {
+    }
+
     public Action(Scenario scenario, String sensorId, ActionTypeAvro type, Integer value) {
         this.scenario = scenario;
         this.sensorId = sensorId;

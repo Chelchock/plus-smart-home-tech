@@ -28,6 +28,10 @@ public class Scenario {
     @OrderBy("id")
     private Set<Action> actions = new LinkedHashSet<>();
 
+    // Required by JPA when loading persisted entities.
+    protected Scenario() {
+    }
+
     public Scenario(String hubId, String name) {
         this.hubId = hubId;
         this.name = name;
