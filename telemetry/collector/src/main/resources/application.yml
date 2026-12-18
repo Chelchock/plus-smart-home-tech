@@ -1,5 +1,6 @@
-server:
-  port: ${COLLECTOR_PORT:8080}
+grpc:
+  server:
+    port: ${COLLECTOR_PORT:59091}
 spring:
   application:
     name: collector

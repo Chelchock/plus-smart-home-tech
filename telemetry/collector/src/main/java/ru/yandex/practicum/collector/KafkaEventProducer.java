@@ -9,9 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ResponseStatusException;
 import ru.yandex.practicum.kafka.telemetry.event.HubEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.SensorEventAvro;
 
@@ -56,9 +54,9 @@ public class KafkaEventProducer implements AutoCloseable {
         }
     }
 
-    private ResponseStatusException unavailable(String topic, Exception error) {
+    private KafkaException unavailable(String topic, Exception error) {
         log.warn("Failed to publish event to topic {}", topic, error);
-        return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Kafka publish failed", error);
+        return new KafkaException( "Kafka publish failed", error);
     }
 
     @Override
