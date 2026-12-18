@@ -1,6 +1,14 @@
 package ru.yandex.practicum.analyzer.model;
 
-import jakarta.persistence.*;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
+import jakarta.persistence.Table;
+
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -19,9 +27,6 @@ public class Scenario {
     @OneToMany(mappedBy = "scenario", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id")
     private Set<Action> actions = new LinkedHashSet<>();
-
-    protected Scenario() {
-    }
 
     public Scenario(String hubId, String name) {
         this.hubId = hubId;

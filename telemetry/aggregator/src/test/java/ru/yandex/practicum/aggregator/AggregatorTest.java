@@ -5,12 +5,16 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.kafka.core.KafkaTemplate;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 import ru.yandex.practicum.kafka.deserializer.SensorsSnapshotDeserializer;
-import ru.yandex.practicum.kafka.telemetry.event.*;
+import ru.yandex.practicum.kafka.telemetry.event.LightSensorAvro;
+import ru.yandex.practicum.kafka.telemetry.event.SensorEventAvro;
+import ru.yandex.practicum.kafka.telemetry.event.SwitchSensorAvro;
+import ru.yandex.practicum.kafka.telemetry.event.TemperatureSensorAvro;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -26,12 +30,15 @@ class AggregatorTest {
     @Autowired
     private EmbeddedKafkaBroker broker;
     @Autowired
-    private KafkaTemplate<String, SensorEventAvro> producer;
+    private KafkaSettings properties;
+    private KafkaProducer<String, SensorEventAvro> producer;
 
     @Test
     void publishesOnlyChangedSnapshotsAndKeepsHubsSeparate() throws Exception {
         var props = KafkaTestUtils.consumerProps("snapshot-test", "false", broker);
-        try (var consumer = new KafkaConsumer<>(props, new StringDeserializer(), new SensorsSnapshotDeserializer())) {
+        producer = new KafkaProducer<>(properties.producerConfig());
+        try (var sender = producer;
+             var consumer = new KafkaConsumer<>(props, new StringDeserializer(), new SensorsSnapshotDeserializer())) {
             broker.consumeFromAnEmbeddedTopic(consumer, OUTPUT);
             var time = Instant.parse("2026-03-01T10:00:00Z");
             send("home", "s1", time, new SwitchSensorAvro(false));
@@ -57,6 +64,6 @@ class AggregatorTest {
     }
 
     private void send(String hub, String id, Instant timestamp, Object payload) throws Exception {
-        producer.send("telemetry.sensors.v1", hub, new SensorEventAvro(id, hub, timestamp, payload)).get();
+        producer.send(new ProducerRecord<>("telemetry.sensors.v1", hub, new SensorEventAvro(id, hub, timestamp, payload)));
     }
 }

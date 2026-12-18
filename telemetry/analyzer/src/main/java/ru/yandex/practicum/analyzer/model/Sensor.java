@@ -1,6 +1,10 @@
 package ru.yandex.practicum.analyzer.model;
 
-import jakarta.persistence.*;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import ru.yandex.practicum.kafka.telemetry.event.DeviceTypeAvro;
 
 @Entity
@@ -11,9 +15,6 @@ public class Sensor {
     private String hubId;
     @Enumerated(EnumType.STRING)
     private DeviceTypeAvro type;
-
-    protected Sensor() {
-    }
 
     public Sensor(String id, String hubId, DeviceTypeAvro type) {
         this.id = id;

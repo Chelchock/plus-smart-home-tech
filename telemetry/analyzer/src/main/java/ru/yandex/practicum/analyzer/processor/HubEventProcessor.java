@@ -1,6 +1,9 @@
 package ru.yandex.practicum.analyzer.processor;
 
-import ru.yandex.practicum.analyzer.model.*;
+import ru.yandex.practicum.analyzer.model.Action;
+import ru.yandex.practicum.analyzer.model.Condition;
+import ru.yandex.practicum.analyzer.model.Scenario;
+import ru.yandex.practicum.analyzer.model.Sensor;
 import ru.yandex.practicum.analyzer.repository.ScenarioRepository;
 import ru.yandex.practicum.analyzer.repository.SensorRepository;
 import org.springframework.kafka.annotation.KafkaListener;

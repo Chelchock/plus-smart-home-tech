@@ -14,7 +14,10 @@ class SnapshotAggregator {
     private final Map<String, SensorsSnapshotAvro> snapshots = new HashMap<>();
 
     Optional<SensorsSnapshotAvro> prepare(SensorEventAvro event) {
-        var current = snapshots.get(event.getHubId());
+        return prepare(event, snapshots.get(event.getHubId()));
+    }
+
+    Optional<SensorsSnapshotAvro> prepare(SensorEventAvro event, SensorsSnapshotAvro current) {
         var previous = current == null ? null : current.getSensorsState().get(event.getId());
         if (previous != null && (previous.getTimestamp().isAfter(event.getTimestamp())
                 || previous.getData().equals(event.getPayload()))) {

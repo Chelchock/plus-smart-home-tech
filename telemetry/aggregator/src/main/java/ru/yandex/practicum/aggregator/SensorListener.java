@@ -1,40 +1,62 @@
 package ru.yandex.practicum.aggregator;
 
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.producer.Producer;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.KafkaException;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import ru.yandex.practicum.kafka.telemetry.event.SensorEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.SensorsSnapshotAvro;
 
-import java.util.concurrent.ExecutionException;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Component
 class SensorListener {
     private final SnapshotAggregator aggregator;
-    private final KafkaTemplate<String, SensorsSnapshotAvro> producer;
     private final String topic;
 
-    SensorListener(SnapshotAggregator aggregator, KafkaTemplate<String, SensorsSnapshotAvro> producer,
-                   @Value("${aggregator.topics.snapshots}") String topic) {
+    SensorListener(SnapshotAggregator aggregator, @Value("${aggregator.topics.snapshots}") String topic) {
         this.aggregator = aggregator;
-        this.producer = producer;
         this.topic = topic;
     }
 
-    @KafkaListener(topics = "${aggregator.topics.sensors}", concurrency = "1")
-    public void consume(SensorEventAvro event) throws ExecutionException, InterruptedException {
-        var pending = aggregator.prepare(event);
-        if (pending.isEmpty()) {
+    void process(ConsumerRecords<String, SensorEventAvro> records,
+                 Consumer<String, SensorEventAvro> consumer,
+                 Producer<String, SensorsSnapshotAvro> producer) {
+        if (records.isEmpty()) {
             return;
         }
-        var snapshot = pending.get();
-        try {
-            producer.send(topic, snapshot.getHubId(), snapshot).get();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw e;
+
+        Map<String, SensorsSnapshotAvro> pending = new HashMap<>();
+        var failure = new AtomicReference<Exception>();
+        for (var record : records) {
+            var event = record.value();
+            var current = pending.get(event.getHubId());
+            var next = current == null ? aggregator.prepare(event) : aggregator.prepare(event, current);
+            if (next.isEmpty()) {
+                continue;
+            }
+
+            var snapshot = next.get();
+            pending.put(event.getHubId(), snapshot);
+            producer.send(new ProducerRecord<>(topic, snapshot.getHubId(), snapshot), (metadata, error) -> {
+                if (error != null) {
+                    failure.compareAndSet(null, error);
+                }
+            });
         }
-        aggregator.confirm(snapshot);
+
+        if (!pending.isEmpty()) {
+            producer.flush();
+            if (failure.get() != null) {
+                throw new KafkaException("Failed to publish snapshot batch", failure.get());
+            }
+        }
+        pending.values().forEach(aggregator::confirm);
+        consumer.commitSync();
     }
 }

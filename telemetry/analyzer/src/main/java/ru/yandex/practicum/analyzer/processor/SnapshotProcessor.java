@@ -27,7 +27,6 @@ public class SnapshotProcessor {
             try {
                 router.execute(snapshot.getHubId(), command.scenarioName(), command.action());
             } catch (StatusRuntimeException e) {
-                // Replaying the whole snapshot could apply INVERSE twice.
                 log.warn("Hub Router failed: hub={}, scenario={}, device={}, status={}",
                         snapshot.getHubId(), command.scenarioName(), command.action().getSensorId(), e.getStatus());
             }

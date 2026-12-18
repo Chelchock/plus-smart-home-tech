@@ -1,6 +1,18 @@
 package ru.yandex.practicum.analyzer.model;
 
-import jakarta.persistence.*;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.PrimaryKeyJoinColumn;
+import jakarta.persistence.SecondaryTable;
+import jakarta.persistence.Table;
 import ru.yandex.practicum.kafka.telemetry.event.ActionTypeAvro;
 
 @Entity
@@ -21,9 +33,6 @@ public class Action {
     @Enumerated(EnumType.STRING)
     private ActionTypeAvro type;
     private Integer value;
-
-    protected Action() {
-    }
 
     public Action(Scenario scenario, String sensorId, ActionTypeAvro type, Integer value) {
         this.scenario = scenario;
